@@ -4,13 +4,13 @@ Char : U8 # Type alias
 
 base_map = "roygbv".to_utf8()
 
-map_at = |i| base_map.get_wrap(i) ?? crash "empty map"
+field_at = |i| base_map.get_wrap(i) ?? crash "empty map"
 
 # Looks for next occurence of symbol `next` on the map starting from `pos`.
 find_next : U64, Char -> U64
 find_next = |pos, next| {
 	var $p = pos + 1
-	while map_at($p) != next {
+	while field_at($p) != next {
 		$p = $p + 1
 	}
 	$p
@@ -33,20 +33,14 @@ expect execute(input) == 3926
 
 # Return a map "char -> number of occurences".
 frequencies : List(Char) -> Dict(Char, U64)
-frequencies = |list| {
-	var $counts = Dict.empty()
-	for x in list {
-		$counts = $counts.update(
-			x,
-			|cur| Ok(cur.ok_or(0) + 1),
-		)
-	}
-	$counts
-}
+frequencies = |list|
+	list.fold(Dict.empty(), |acc, ch|
+		acc.update(ch, |cur| Ok(cur.ok_or(0) + 1)))
 
 # Given moving budget and a position finds a best next position to jump.
 find_next_best : Dict(Char, U64), U64 -> U64
 find_next_best = |budget, cur_pos| {
+	# TODO: obv can pre-calculate this for every "current" char, but who cares..
 	budget.to_list()
 		.keep_if(|(_c, count)| count > 0)
 		.map(|(c, _)| find_next(cur_pos, c))
@@ -55,6 +49,8 @@ find_next_best = |budget, cur_pos| {
 }
 
 # Finds the farthest point we can reach rearranging given program.
+#
+# TODO: I'm feeling we can just use some math trick over the `freqs`, but ig we learning sytax for now.
 best_program_score : Str -> U64
 best_program_score = |program| {
 	moves = program.to_utf8()
@@ -63,11 +59,8 @@ best_program_score = |program| {
 	for _ in moves {
 		$pos = find_next_best($freqs, $pos)
 		$freqs = $freqs.update(
-			map_at($pos),
-			|old| match old {
-				Ok(v) => Ok(v - 1)
-				Err(Missing) => crash "zeroes been filtered in find_next_best"
-			},
+			field_at($pos),
+			|c| c.map_ok(|v| v - 1),
 		)
 	}
 	$pos
