@@ -7,11 +7,6 @@ Field : Dict(Point, Str)
 
 Room : { rec : Field, plain : Field }
 
-name_from_s = |s| match s {
-	"Room \"${name}\":" => name
-	_ => crash "wrong name format"
-}
-
 field_from_s : Str -> Field
 field_from_s = |inp|
 	inp.split_on("\n")
@@ -24,9 +19,9 @@ parse = |inp| {
 	var $res = Dict.empty()
 	for room in inp.split_on("\n\n\n") {
 		match room.split_on("\n\n") {
-			[name, rec, plain] => {
+			["Room \"${name}\":", rec, plain] => {
 				$res = $res.insert(
-					name_from_s(name),
+					name,
 					{ rec: field_from_s(rec), plain: field_from_s(plain) },
 				)
 			}
@@ -37,13 +32,14 @@ parse = |inp| {
 }
 
 # `neighbors` returns distances to the given point neighbours.
-dijkstra = |neighbors, src| {
+dijkstra = |neighbors, srcs| {
 	var $done = Set.empty()
-	var $dist = Dict.single(src, 0.U64)
+	var $dist = Dict.from_list(srcs.map(|s| (s, 0.U64)))
 	while True {
 		# Find the shortest path to any of the yet undone nodes.
 		var $best = Err(None)
-		for (n, dist) in $dist.drop_if(|(n, _)| $done.contains(n)) {
+		unsolved_yet = $dist.drop_if(|(n, _)| $done.contains(n))
+		for (n, dist) in unsolved_yet {
 			match $best {
 				Ok((_, best)) if best <= dist => {
 					# Worse result. Do nothing
@@ -92,7 +88,7 @@ opposite = |d| match d {
 room_distance = |neighbours, doors| {
 	var $dists = Dict.empty()
 	for (entrance, entrance_door) in doors {
-		from_entracne_to_all = dijkstra(neighbours, entrance)
+		from_entracne_to_all = dijkstra(neighbours, [entrance])
 		for (exit, exit_door) in doors {
 			match from_entracne_to_all.get(exit) {
 				Ok(d) if d != 0 => {
@@ -165,25 +161,21 @@ solve = |inp| {
 		((last, mid), S),
 	]
 
-	var $rec_dists = Dict.empty()
-	for (name, room) in rooms {
-		$rec_dists = $rec_dists.insert(name, room_distance(mundane_neighbours(room), entrances))
-	}
+	level0 =
+		rooms.map(|_, room| room_distance(mundane_neighbours(room), entrances))
 
 	rec_doors = entrances.map(|(p, d)| ((p, d), d))
-	for _ in 0..<8 {
-		prev = $rec_dists
-		$rec_dists = rooms.fold(Dict.empty(), |acc, name, room|
-			acc.insert(name, room_distance(rec_neighbours(prev, room), rec_doors)))
-	}
+	last_map =
+		(0..<8).iter()
+			.fold(level0, |prev, _|
+				rooms.map(|_, room| room_distance(rec_neighbours(prev, room), rec_doors)))
 
 	# Now find the best door to enter and exit this damn labirint.
 	var $best = U64.highest
-	for row in 0..=last {
-		all = dijkstra(rec_neighbours($rec_dists, t_room), ((row, 0), W))
-		for exit_row in 0..=last {
-			$best = U64.min($best, all.get(((exit_row, last), E)) ?? U64.highest)
-		}
+	all_west_entrances = List.from_iter((0..=last).iter().map(|row| ((row, 0), W)))
+	all_exit_distances = dijkstra(rec_neighbours(last_map, t_room), all_west_entrances)
+	for exit_row in 0..=last {
+		$best = U64.min($best, all_exit_distances.get(((exit_row, last), E)) ?? U64.highest)
 	}
 	$best
 }
