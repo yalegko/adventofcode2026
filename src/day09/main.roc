@@ -62,34 +62,6 @@ from_field = |field| {
 
 Direction : [Top, Bottom, Left, Right]
 
-can_connect : Field, (I64, I64), Direction -> Bool
-can_connect = |field, (x, y), dir| {
-	match dir {
-		Top => {
-			top_cell = field.get((x - 1, y))
-			Set.from_list(['.', '|', 'F', '7']).contains(top_cell.ok_or('?'))
-		}
-		Bottom => {
-			bot_cell = field.get((x + 1, y))
-			Set.from_list(['.', '|', 'L', 'J']).contains(bot_cell.ok_or('?'))
-		}
-		Right => {
-			right_cell = field.get((x, y + 1))
-			Set.from_list(['.', '-', '7', 'J']).contains(right_cell.ok_or('?'))
-		}
-		Left => {
-			left_cell = field.get((x, y - 1))
-			Set.from_list(['.', '-', 'F', 'L']).contains(left_cell.ok_or('?'))
-		}
-	}
-}
-
-available_connections : Field, (I64, I64) -> Set(Direction)
-available_connections = |field, pos|
-	[Top, Bottom, Left, Right]
-		|> List.keep_if(|dir| can_connect(field, pos, dir))
-		|> Set.from_list
-
 step : (I64, I64), Direction -> (I64, I64)
 step = |(x, y), d| match d {
 	Top => (x - 1, y)
@@ -98,66 +70,87 @@ step = |(x, y), d| match d {
 	Right => (x, y + 1)
 }
 
-deduce_single : Field, (I64, I64) -> U8
-deduce_single = |field, pos| {
-	var $can_connect_to = available_connections(field, pos)
-	if $can_connect_to.len() == 1 {
-		return '.'
-	}
+Verdict : [Yes, No, Unknown]
 
-	# Now we either have the only choice to put a pipe or multiple possiblities BUT we have to
-	# connect 2 concrete pipes ignoring dots.
-	adjacent_dots =
-		[Top, Bottom, Left, Right]
-			|> List.keep_if(|d| field.get(step(pos, d)) == Ok('.'))
-
-	if $can_connect_to.len() > 2 {
-		$can_connect_to = Set.difference($can_connect_to, Set.from_list(adjacent_dots))
+# Return `Unknown` for empty spaces and decides Yes/No on already set cells.
+can_connect : Field, (I64, I64), Direction -> Verdict
+can_connect = |field, pos, dir| {
+	next = field.get((step(pos, dir)))
+	match next {
+		Ok('.') => return Unknown
+		Err(KeyNotFound) => return No
+		_ => {}
 	}
-	if $can_connect_to.len() != 2 {
-		return '.'
-	}
-
-	# Using set just to be able to `==`, should prob have to do a bitmask.
-	match $can_connect_to {
-		lr if lr == Set.from_list([Left, Right]) => '-'
-		tb if tb == Set.from_list([Top, Bottom]) => '|'
-		tl if tl == Set.from_list([Top, Left]) => 'J'
-		tr if tr == Set.from_list([Top, Right]) => 'L'
-		bl if bl == Set.from_list([Bottom, Left]) => '7'
-		br if br == Set.from_list([Bottom, Right]) => 'F'
-		_ => {
-			dbg $can_connect_to
-			crash "wtf at (${pos.0.to_str()},${pos.1.to_str()})"
+	can = match dir {
+		Top => {
+			['|', 'F', '7'].contains(next.ok_or('?'))
 		}
+		Bottom => {
+			['|', 'L', 'J'].contains(next.ok_or('?'))
+		}
+		Right => {
+			['-', '7', 'J'].contains(next.ok_or('?'))
+		}
+		Left => {
+			['-', 'F', 'L'].contains(next.ok_or('?'))
+		}
+	}
+	if (can) Yes else No
+}
+
+# Returns a wire exactly matching two given connections.
+get_exact_connection : Set(Direction) -> U8
+get_exact_connection = |conns| match conns {
+	lr if lr == Set.from_list([Left, Right]) => '-'
+	tb if tb == Set.from_list([Top, Bottom]) => '|'
+	tl if tl == Set.from_list([Top, Left]) => 'J'
+	tr if tr == Set.from_list([Top, Right]) => 'L'
+	bl if bl == Set.from_list([Bottom, Left]) => '7'
+	br if br == Set.from_list([Bottom, Right]) => 'F'
+	_ => {
+		dbg conns
+		crash "wtf are that conns ^^^"
 	}
 }
 
-deduce : Field -> Field
-deduce = |field| {
-	(maxx, maxy) =
-		field.fold((0, 0), |(mx, my), (x, y), _| (I64.max(mx, x), I64.max(my, y)))
+deduce_connection : Field, (I64, I64) -> U8
+deduce_connection = |field, pos| {
+	# Just guard to simplify map calls. Do not deduce on non-empty cells.
+	cur = field.get(pos) ?? crash "out of bound somehow"
+	if cur != '.' {
+		return cur
+	}
 
-	# Set corners.
-	var $field =
-		field.insert((0, 0), 'F')
-			.insert((maxx, 0), 'L')
-			.insert((0, maxy), '7')
-			.insert((maxx, maxy), 'J')
+	# Map connection availability into the directions (e.g. "Yes -> [Left, Right]").
+	var $connections = Dict.empty()
+	for d in [Top, Bottom, Left, Right] {
+		verdict = can_connect(field, pos, d)
+		$connections = $connections.update(verdict, |old| Ok((old ?? []).append(d)))
+	}
 
-	# While we can deduce something -- do it.
+	yess = $connections.get(Yes).ok_or([])
+	if yess.len() == 2 {
+		return get_exact_connection(Set.from_list(yess))
+	}
+
+	nos = $connections.get(No).ok_or([]) |> Set.from_list
+	if nos.len() == 2 {
+		then_yes = [Top, Bottom, Left, Right].drop_if(|d| nos.contains(d))
+		return get_exact_connection(Set.from_list(then_yes))
+	}
+
+	# Can't deduce yet.
+	cur
+}
+
+deduce1 : Field -> Field
+deduce1 = |field| {
+	var $field = field
 	var $prev = Dict.empty()
 	while $prev != $field {
 		$prev = $field
-		$field = $field.map(
-			|pos, v| match v {
-				'.' => deduce_single($field, pos)
-				c => c
-			},
-		)
+		$field = $field.map(|pos, _v| deduce_connection($field, pos))
 	}
-
-	dbg $field |> from_field
 	$field
 }
 
@@ -176,7 +169,7 @@ res0 =
 	\\L..7..
 	\\F.....
 	\\L-J#LJ
-expect test0 |> to_field |> deduce == res0 |> to_field
+expect test0 |> to_field |> deduce1 == res0 |> to_field
 
 test3 =
 	\\..........
@@ -189,10 +182,127 @@ test3 =
 	\\|.........
 	\\..||..-.-.
 	\\..........
-expect test3 |> to_field |> deduce |> cost == 1853455
-expect input |> to_field |> deduce |> cost == 7900614718
+expect test3 |> to_field |> deduce1 |> cost == 1853455
+expect input |> to_field |> deduce1 |> cost == 7900614718
+
+connects_to : U8 -> List(Direction)
+connects_to = |c| match c {
+	'.' => [Top, Bottom, Left, Right]
+	'-' => [Left, Right]
+	'|' => [Top, Bottom]
+	'J' => [Top, Left]
+	'L' => [Top, Right]
+	'7' => [Bottom, Left]
+	'F' => [Bottom, Right]
+	_ => []
+}
+
+has_loop_at : Field, (I64, I64) -> Bool
+has_loop_at = |field, start| {
+	connections = |p| {
+		c = field.get(p) ?? crash "out of bounds"
+		connects_to(c)
+			.map(|d| step(p, d))
+	}
+
+	var $steps = 1
+	var $prev = start
+	var $cur = connections(start).first() ?? crash "can be empty"
+	while $cur != start {
+		if field.get($cur) == Ok('.') {
+			return False
+		}
+		$steps = $steps + 1
+		next = connections($cur).drop_if(|p| p == $prev)
+		$prev = $cur
+		$cur = next.first() ?? crash "can be empty"
+	}
+
+	max_steps = field.to_list().count_if(|(_, c)| c != '#')
+	if $steps == max_steps {
+		return False # Whole-field loop is good, mkey?
+	}
+	True
+}
+
+# Same as deduce1 but also forbids a character if it forms a loop.
+deduce2 : Field -> Try(Field, [Contradiction])
+deduce2 = |field| {
+	var $field = field
+	var $prev = Dict.empty()
+	while $prev != $field {
+		$prev = $field
+		for pos in $field.keep_if(|(_, c)| c == '.').keys() {
+			new = deduce_connection($field, pos)
+			$field = $field.insert(pos, new)
+			if new != '.' and has_loop_at($field, pos) {
+				return Err(Contradiction)
+			}
+		}
+	}
+	Ok($field)
+}
+
+guess : Field, (I64, I64) -> List(U8)
+guess = |field, pos| {
+	['|', '-', 'J', 'L', '7', 'F']
+		|> List.keep_if(
+			|pipe| {
+				allowed = connects_to(pipe)
+				[Top, Bottom, Left, Right].all(
+					|d| {
+						verdict = can_connect(field, pos, d)
+						if (allowed.contains(d)) verdict != No else verdict != Yes
+					},
+				)
+			},
+		)
+}
+
+deduce_rec : Field -> Try(Field, [Contradiction])
+deduce_rec = |field| {
+	dots = field.keep_if(|(_pos, c)| c == '.')
+	if dots.len() == 0 {
+		return Ok(field)
+	}
+
+	(dot, best_guesses) =
+		dots.keys()
+			.map(|p| (p, guess(field, p)))
+			.sort_by(|(_p, guesses)| guesses.len())
+			.first() ?? crash "certanly have some"
+	for pipe in best_guesses {
+		guessed = field.insert(dot, pipe)
+		if !has_loop_at(guessed, dot) {
+			next = guessed
+				|> deduce2
+				|> Try.map_ok(deduce_rec)
+			match next {
+				Ok(Ok(f)) => return Ok(f)
+				_ => {}
+			}
+		}
+	}
+	Err(Contradiction)
+}
+
+solve2 = |inp| {
+	# Deduce everything possible w/o guessing like in part 1.
+	field = inp |> to_field |> deduce1
+
+	# Then fill a field using recursive guesses
+	res = field |> deduce_rec ?? crash "contradiction?!"
+	res |> cost
+}
+expect solve2(test0) == 662985
+expect solve2(test3) == 2663193
 
 main! = |_| {
-	dbg input |> to_field |> deduce |> cost
+	f = input |> to_field |> deduce2 ?? crash "contra"
+	next = f |> deduce_rec ?? crash "contradiction?!"
+
+	dbg next |> from_field
+	dbg next |> cost
+
 	Ok({})
 }
