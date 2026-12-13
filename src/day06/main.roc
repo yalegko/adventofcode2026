@@ -37,7 +37,7 @@ parse = |inp| {
 	$res
 }
 
-bfs : Dict(U64, Set(U64)), Dict(U64, U64), List(U64), U64 -> Dict(U64, U64)
+bfs : Dict(U64, Set(U64)), Dict(U64, I64), List(U64), I64 -> Dict(U64, I64)
 bfs = |graph, dists, queue, steps| {
 	if queue.is_empty() {
 		return dists
@@ -87,8 +87,79 @@ solve1 = |inp, n| {
 expect solve1(test1, 2) == 6
 expect solve1(input, 40) == 499
 
-main! = |_| {
-	dbg parse(input).get(1)
+solve2 : Str, { n : I64, tgt : U64, real_coords : List((U64, (I64, I64))) } -> (I64, I64)
+solve2 = |inp, problem| {
+	graph = parse(inp)
 
+	# Corners
+	corners = graph.to_list().keep_if(|(_k, v)| v.len() == 2).map(|(v, _conn)| v)
+
+	# Pick any corner and run BFS from that corner to find any neighbour (not opposite).
+	for zero in corners {
+		zero_dists = bfs(graph, Dict.single(zero, 0), [zero], 0)
+
+		possible_seconds = zero_dists.keep_if(|(_, d)| d == problem.n).keys()
+		for second in possible_seconds {
+			second_dists = bfs(graph, Dict.single(second, 0), [second], 0)
+
+			# Having this two corners and we can measure distances to any point on the map an get it's (x,y) like
+			# 	d0 = x + y
+			# 	ds = (n - x) + y
+			# 	=>
+			# 	x = (d0 − ds + n) / 2
+			# 	y = (d0 + ds − n) / 2
+			coords = graph.keys().fold(
+				Dict.empty(),
+				|acc, id| {
+					d0 = zero_dists.get(id) ?? crash "can't find ${id.to_str()}"
+					ds = second_dists.get(id) ?? crash "can't find ${id.to_str()}"
+
+					acc.insert(id, ((d0 - ds + problem.n) / 2, (d0 + ds - problem.n) / 2))
+				},
+			)
+
+			# Now we want to map our coordinates into the given system.
+			# If all 3 points have the same offset from our coords then we guessed the right rotation and found an answer.
+			deltas = problem.real_coords.map(
+				|(id, (x, y))| {
+					(myx, myy) = coords.get(id) ?? crash "can't find ${id.to_str()}"
+					(x - myx, y - myy)
+				},
+			)
+			if Set.from_list(deltas).len() == 1 {
+				(dx, dy) = deltas.first() ?? crash "unreachable"
+				(rx, ry) = coords.get(problem.tgt) ?? crash "unreachable"
+				return (rx + dx, ry + dy)
+			}
+		}
+	}
+	crash "can find rotation"
+}
+expect solve2(
+	test1,
+	{
+		n: 2,
+		tgt: 7,
+		real_coords: [
+			(1, (11, 20)),
+			(2, (10, 22)),
+			(3, (12, 20)),
+		],
+	},
+) == (12, 22)
+
+main! = |_| {
+	dbg solve2(
+		input,
+		{
+			n: 40,
+			tgt: 2026,
+			real_coords: [
+				(1, (47, 30)),
+				(2, (29, 59)),
+				(3, (56, 35)),
+			],
+		},
+	)
 	Ok({})
 }
