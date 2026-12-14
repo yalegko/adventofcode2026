@@ -19,7 +19,7 @@ expect solve1("gwcsktvn", 1573, 16) == "ckscvtksgnvtkwks"
 
 # Returns the nubmer of segment in generated password, which contains requested position.
 #
-# So like find N in `seed_len + 1 + 2 + .. N < pos`.
+# So like find N in `seed_len + 1 + 2 + .. N < pos < ... + N+1`.
 segment : U64, U64 -> (U64, U64)
 segment = |seed_len, pos| {
 	var $n = 0
